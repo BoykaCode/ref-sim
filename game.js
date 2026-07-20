@@ -1,4 +1,4 @@
-// You Are the Ref — MVP v0.2
+// You Are the Ref — MVP v0.3
 // Broadcast-style pitch, richer players, ball with height/shadow, particles,
 // cinematic zoom, EN + AR (RTL) i18n.
 
@@ -64,13 +64,18 @@ const I18N = {
     replay: "↻  PLAY AGAIN",
     copied: "Copied to clipboard!",
     couldnt_share: "Couldn't share — copy the URL manually",
-    share_text: (s, rt) => `I called it ${s}/100 in ${rt.toFixed(2)}s on "You Are the Ref" ⚽\nCan you beat me?`,
+    var_button: "🎥  GO TO VAR",
+    var_reviewing: "🔴  VAR REVIEW",
+    var_complete: "REVIEW COMPLETE — YOUR CALL",
+    var_used_badge: "VAR",
+    share_text: (s, rt, v) => `I called it ${s}/100 in ${rt.toFixed(2)}s${v ? " (with VAR)" : ""} on "You Are the Ref" ⚽\nCan you beat me?`,
     notes: {
       yellow: "Studs-up + from behind + goal-scoring chance. Yellow (or red on some days). You saw the whole play.",
       foul: "Foul was right — but this tackle deserved a card. Missing the card = losing control of the match.",
       no_foul: "Attacker was clipped from behind, studs first. That's a foul all day.",
       play_on: "Advantage? No — attacker went down and the ball squibbed loose. Play should have stopped.",
     },
+    var_note: "You went to VAR. Small confidence penalty — top refs read this in real time. But better safe than wrong.",
   },
   ar: {
     title: "أنت الحكم",
@@ -94,13 +99,18 @@ const I18N = {
     replay: "↻  أعد اللعب",
     copied: "تم النسخ!",
     couldnt_share: "تعذّرت المشاركة — انسخ الرابط يدوياً",
-    share_text: (s, rt) => `سجلت ${s}/100 في ${rt.toFixed(2)} ثانية بلعبة "أنت الحكم" ⚽\nتقدر تتغلب علي؟`,
+    var_button: "🎥  الرجوع للفار",
+    var_reviewing: "🔴  مراجعة الفار",
+    var_complete: "اكتملت المراجعة — اتخذ قرارك",
+    var_used_badge: "الفار",
+    share_text: (s, rt, v) => `سجلت ${s}/100 في ${rt.toFixed(2)} ثانية${v ? " (بمساعدة الفار)" : ""} بلعبة "أنت الحكم" ⚽\nتقدر تتغلب علي؟`,
     notes: {
       yellow: "مسمار للأعلى + من الخلف + فرصة تهديف واضحة. صفراء (وأحياناً حمراء). قرأت اللعبة كاملة.",
       foul: "صح إنه خطأ — لكن هذا التدخل يستحق بطاقة. غياب البطاقة = فقدان السيطرة على المباراة.",
       no_foul: "المهاجم اُعترض من الخلف بالمسامير. خطأ واضح.",
       play_on: "استمرار؟ لا — المهاجم سقط والكرة انفلتت. كان لازم توقف اللعب.",
     },
+    var_note: "رجعت للفار. خصم بسيط للثقة — الحكام الكبار يقرؤونها لحظياً. لكن الأمان أهم من الغلط.",
   },
 };
 let LANG = (typeof localStorage !== "undefined" && localStorage.getItem("refsim.lang")) || "en";
@@ -145,6 +155,8 @@ class RefScene extends Phaser.Scene {
     this.foulHappened = false;
     this.ballHeight = 0;    // fake z-axis
     this.trailPool = [];
+    this.varUsed = false;
+    this.decisionAccum = 0; // accumulated pre-VAR decision time (ms)
 
     this.worldLayer = this.add.container(0, 0);
     this.uiLayer = this.add.container(0, 0);
@@ -586,14 +598,15 @@ class RefScene extends Phaser.Scene {
   showDecisionPanel() {
     this.state = "decide";
     this.decisionStart = this.time.now;
-    // reset camera
+    // reset camera (only if we're not fresh out of VAR review)
     this.cameras.main.zoomTo(1, 400, "sine.inOut");
     this.cameras.main.pan(W / 2, H / 2, 400, "sine.inOut", true);
 
     const dim = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.6);
     const banner = this.add.rectangle(W / 2, 90, W, 96, 0x0a0e0a, 0.9);
-    const q = this.add.text(W / 2, 70, t("question"), {
-      fontSize: "36px", fontStyle: "bold", color: "#f6cd3f",
+    const q = this.add.text(W / 2, 70, this.varUsed ? t("var_complete") : t("question"), {
+      fontSize: this.varUsed ? "26px" : "36px", fontStyle: "bold",
+      color: this.varUsed ? "#06d6a0" : "#f6cd3f",
       fontFamily: isRTL() ? "Cairo, sans-serif" : "Inter, sans-serif",
     }).setOrigin(0.5);
     const sub = this.add.text(W / 2, 112, t("situation"), {
@@ -603,6 +616,25 @@ class RefScene extends Phaser.Scene {
 
     this.decisionUI = [dim, banner, q, sub];
     this.decisionUI.forEach(o => this.uiLayer.add(o));
+
+    // VAR button — only if not yet used
+    if (!this.varUsed) {
+      const vx = W / 2, vy = H - 200;
+      const vbg = this.add.rectangle(vx, vy, 260, 48, 0x111111, 1)
+        .setStrokeStyle(2, 0xff3333).setInteractive({ useHandCursor: true });
+      // "REC" red dot
+      const rec = this.add.circle(vx - 105, vy, 4, 0xff3333);
+      this.tweens.add({ targets: rec, alpha: 0.2, duration: 500, yoyo: true, repeat: -1 });
+      const vtxt = this.add.text(vx, vy, t("var_button"), {
+        fontSize: "15px", fontStyle: "bold", color: "#ffffff",
+        fontFamily: isRTL() ? "Cairo, sans-serif" : "Inter, sans-serif",
+      }).setOrigin(0.5);
+      vbg.on("pointerover", () => { vbg.setScale(1.05); vbg.setFillStyle(0x222); });
+      vbg.on("pointerout",  () => { vbg.setScale(1);    vbg.setFillStyle(0x111); });
+      vbg.on("pointerdown", () => this.goToVAR());
+      this.decisionUI.push(vbg, rec, vtxt);
+      this.uiLayer.add(vbg); this.uiLayer.add(rec); this.uiLayer.add(vtxt);
+    }
 
     let opts = [
       { key: CALL.PLAY_ON,  color: 0x2a2a2a, accent: 0x777 },
@@ -636,19 +668,79 @@ class RefScene extends Phaser.Scene {
     });
   }
 
+  goToVAR() {
+    // Bank the pre-VAR reaction time so we don't unfairly punish thinking speed
+    this.decisionAccum += this.time.now - this.decisionStart;
+    this.varUsed = true;
+    this.state = "var";
+    this.decisionUI.forEach(o => o.destroy());
+    this.decisionUI = [];
+
+    // Zoom into the tackle point
+    const focusX = this.attA.x - 20;
+    const focusY = this.attA.y - 10;
+    this.cameras.main.pan(focusX, focusY, 500, "sine.inOut", true);
+    this.cameras.main.zoomTo(1.7, 500, "sine.inOut");
+
+    // "VAR REVIEW" banner (fixed to screen — put in uiLayer at absolute pos)
+    const banner = this.add.rectangle(W / 2, 44, W, 44, 0x000000, 0.9);
+    const bannerTxt = this.add.text(W / 2, 44, t("var_reviewing"), {
+      fontSize: "18px", fontStyle: "bold", color: "#ff5555",
+      fontFamily: isRTL() ? "Cairo, sans-serif" : "Inter, sans-serif",
+    }).setOrigin(0.5);
+    banner.setScrollFactor(0);
+    bannerTxt.setScrollFactor(0);
+    this.uiLayer.add(banner); this.uiLayer.add(bannerTxt);
+
+    // Blinking REC indicator top-left
+    const rec = this.add.circle(30, 44, 6, 0xff3333).setScrollFactor(0);
+    const recTxt = this.add.text(44, 44, "REC", {
+      fontSize: "12px", fontStyle: "bold", color: "#ff5555",
+      fontFamily: "Inter, sans-serif",
+    }).setOrigin(0, 0.5).setScrollFactor(0);
+    this.tweens.add({ targets: rec, alpha: 0.2, duration: 400, yoyo: true, repeat: -1 });
+    this.uiLayer.add(rec); this.uiLayer.add(recTxt);
+
+    // Highlight arrow pointing to studs / point of contact
+    const marker = this.add.circle(this.def.x, this.def.y, 22, 0xff3333, 0);
+    marker.setStrokeStyle(3, 0xff3333, 1);
+    this.worldLayer.add(marker);
+    this.tweens.add({
+      targets: marker, scale: 1.5, alpha: 0.2,
+      duration: 700, yoyo: true, repeat: 1, ease: "sine.inOut",
+    });
+
+    // Slow-mo pulse
+    this.time.timeScale = 0.6;
+
+    const cleanupList = [banner, bannerTxt, rec, recTxt, marker];
+
+    this.time.delayedCall(2400, () => {
+      this.time.timeScale = 1;
+      cleanupList.forEach(o => o.destroy());
+      this.showDecisionPanel(); // reopens without VAR button
+    });
+  }
+
   commitCall(callKey) {
-    const rt = (this.time.now - this.decisionStart) / 1000;
+    const rt = (this.decisionAccum + (this.time.now - this.decisionStart)) / 1000;
     this.decisionUI.forEach(o => o.destroy());
     this.showVerdict(callKey, rt);
   }
 
   // ============ VERDICT ============
   scoreFor(callKey) {
-    if (callKey === CALL.YELLOW)  return { score: 100, verdictKey: "perfect", noteKey: "yellow", tone: "good" };
-    if (callKey === CALL.FOUL)    return { score: 60,  verdictKey: "partial", noteKey: "foul",   tone: "mid"  };
-    if (callKey === CALL.NO_FOUL) return { score: 0,   verdictKey: "missed",  noteKey: "no_foul", tone: "bad" };
-    if (callKey === CALL.PLAY_ON) return { score: 0,   verdictKey: "missed",  noteKey: "play_on", tone: "bad" };
-    return { score: 0, verdictKey: "missed", noteKey: "", tone: "bad" };
+    // Base score
+    let base;
+    if (callKey === CALL.YELLOW)      base = { score: 100, verdictKey: "perfect", noteKey: "yellow", tone: "good" };
+    else if (callKey === CALL.FOUL)   base = { score: 60,  verdictKey: "partial", noteKey: "foul",   tone: "mid"  };
+    else if (callKey === CALL.NO_FOUL)base = { score: 0,   verdictKey: "missed",  noteKey: "no_foul", tone: "bad" };
+    else if (callKey === CALL.PLAY_ON)base = { score: 0,   verdictKey: "missed",  noteKey: "play_on", tone: "bad" };
+    else                              base = { score: 0,   verdictKey: "missed",  noteKey: "",        tone: "bad" };
+
+    // VAR: -10 penalty (top refs read it live). Never negative.
+    if (this.varUsed && base.score > 0) base.score = Math.max(0, base.score - 10);
+    return base;
   }
 
   showVerdict(callKey, rt) {
@@ -676,7 +768,19 @@ class RefScene extends Phaser.Scene {
       fontFamily: isRTL() ? "Cairo, sans-serif" : "Inter, sans-serif",
     }).setOrigin(0.5);
 
-    const note = this.add.text(W / 2, 360, t("notes")[noteKey] || "", {
+    // VAR badge if used
+    const extras = [];
+    if (this.varUsed) {
+      const badgeBg = this.add.rectangle(W / 2, 322, 90, 22, 0xff3333, 1).setStrokeStyle(1, 0xffffff);
+      const badgeTxt = this.add.text(W / 2, 322, t("var_used_badge"), {
+        fontSize: "11px", fontStyle: "bold", color: "#ffffff", letterSpacing: 2,
+        fontFamily: "Inter, sans-serif",
+      }).setOrigin(0.5);
+      extras.push(badgeBg, badgeTxt);
+    }
+
+    const notesText = (t("notes")[noteKey] || "") + (this.varUsed ? "\n\n" + t("var_note") : "");
+    const note = this.add.text(W / 2, 370, notesText, {
       fontSize: "15px", color: "#ddd", align: "center",
       wordWrap: { width: 660 },
       fontFamily: isRTL() ? "Cairo, sans-serif" : "Inter, sans-serif",
@@ -694,7 +798,7 @@ class RefScene extends Phaser.Scene {
     share.bg.on("pointerdown", () => this.shareScore(score, rt));
     replay.bg.on("pointerdown", () => this.scene.restart());
 
-    [icon, verdict, yourCall, correctCall, note, scoreLbl].forEach(o => this.uiLayer.add(o));
+    [icon, verdict, yourCall, correctCall, note, scoreLbl, ...extras].forEach(o => this.uiLayer.add(o));
   }
 
   makeUiButton(x, y, w, h, label, fill, txtColor) {
@@ -710,7 +814,7 @@ class RefScene extends Phaser.Scene {
   }
 
   shareScore(score, rt) {
-    const text = t("share_text")(score, rt);
+    const text = t("share_text")(score, rt, this.varUsed);
     if (navigator.share) {
       navigator.share({ title: t("title"), text, url: window.location.href })
         .catch(() => this.copyFallback(text));

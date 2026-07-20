@@ -1,11 +1,20 @@
-# You Are the Ref ⚽ — MVP v0.2
+# You Are the Ref ⚽ — MVP v0.3
 
 A web playable where you're not the striker — you're the referee.
 Watch one attacking sequence, make the call, get scored.
 
 Live: **https://boykacode.github.io/ref-sim/**
 
-## What's new in v0.2
+## What's new in v0.3
+
+- **🎥 VAR button** — before you commit to a call, hit "GO TO VAR" to trigger a
+  slow-mo zoom into the point of contact. Real-ref logic: costs you 10 points
+  off a correct call (elite refs read it live), but wrong calls stay wrong.
+  One review per play. Verdict screen shows a `VAR` badge if you used it.
+- Blinking `🔴 REC` indicator, ring highlight on the tackler's studs
+- Reaction timer credits the pre-VAR thinking time so you're not double-punished
+
+## v0.2 features
 
 - **Broadcast-style pitch:** mowed grass, ad boards (STC / SAFF / Aramco / Riyadh Air / boyka.co / Almarai / HUMAIN / Al Rajhi), stadium crowd behind both goals
 - **Real player sprites:** shirt + shorts + boots + head + hair + shadow (pseudo-depth)
